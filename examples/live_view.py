@@ -2,7 +2,6 @@ import proto_control
 import numpy as np
 from sys import argv
 from matplotlib import pyplot as plt
-import io
 import matplotlib.animation as animation
 
 ip = argv[2] if len(argv) > 2 else "localhost"
@@ -31,7 +30,8 @@ def update_data(_):
         x = x[-max_len:]
         y = y[-max_len:]
     line.set_data(x, y)
-    ax.set(xlim=(min(x), max(x)), ylim=(min(y), max(y)))
+    if 0 < len(x):
+        ax.set(xlim=(min(x), max(x)), ylim=(min(y), max(y)))
     return line
     
 
