@@ -364,6 +364,12 @@ impl MessageCache {
 
                 if front_id < Some(filter.min_id) && back_id > Some(filter.min_id) {
                     // partitioned vecdeque
+                    let next_id = from_buffer.partition_point(|x| x.id <= filter.min_id);
+                    if let Some(msg) = from_buffer.get(next_id) {
+                        if msg.id < best_match.id || best_match.mtype == Mtype::Invalid {
+                            best_match = msg;
+                        }
+                    }
                 } else if front_id > Some(filter.min_id) {
                     // vector is not partitioned because all values are abouve min id -> return first
                     if let Some(msg) = from_buffer.front() {
