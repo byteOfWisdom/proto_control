@@ -1,4 +1,3 @@
-// use std::env;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
@@ -7,16 +6,6 @@ use std::collections::{HashMap, VecDeque};
 use std::ffi::{CStr, c_char};
 use std::cmp::Ordering;
 
-
-// macro to return none when assigning an expression returning an option
-// macro_rules! return_none {
-//     ($x:expr) => {
-//         match $x {
-//             Ok(y) => y,
-//             Err(_) => {return None;},
-//         }
-//     };
-// }
 
 macro_rules! rto {
     ($x:expr) => {
