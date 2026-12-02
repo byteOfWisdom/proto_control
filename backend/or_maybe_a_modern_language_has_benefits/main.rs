@@ -225,26 +225,10 @@ struct MessageFilter {
     pub min_id: u64,
     pub sender_cond: String, //TODO: this has to be vec<string>
     pub mtype_cond: Vec<Mtype>, //TODO: this actually doesn't have to be vec
-    pub content_cond: String,
+    pub content_cond: String, // NOTE: currently not in use. maybe just remove
 }
 
 impl MessageFilter {
-    pub fn matches(&self, msg: &Message) -> Option<Message>{
-        // dbg!(self);
-        let id_match = msg.id >= self.min_id;
-        if !id_match {return None;}
-        let type_match = self.mtype_cond.contains(&msg.mtype);
-        if !type_match {return None;}
-        let sender_match = match_filter(self.sender_cond.as_str(), msg.from.as_str());
-        // let sender_match = self.sender_cond == msg.from;
-        let content_match = match_filter(self.content_cond.as_str(), msg.content.as_str());
-        let all_match = type_match && sender_match && id_match && content_match;
-        match all_match {
-            true => Some(msg.clone()),
-            false => None
-        }
-    }
-
     pub fn empty() -> Self {
         Self {
             min_id: u64::MAX,
@@ -389,38 +373,6 @@ impl MessageCache {
     }
 }
 
-// old message cache
-
-// struct MessageCache {
-//     buffer: VecDeque<Message>,
-//     current_id: u64,
-// }
-
-// impl MessageCache {
-//     pub fn new() -> Self {
-//         return Self{
-//             buffer: VecDeque::new(),
-//             current_id: 0,
-//         };
-//     }
-    
-//     pub fn log(&mut self, mut msg: Message) {
-//         self.current_id += 1;
-//         msg.id = self.current_id;
-//         self.buffer.push_back(msg);
-//         if self.buffer.len() > BUFFSIZE {
-//             self.buffer.pop_front();
-//         }
-//     }
-
-//     pub fn get_match(&mut self, filter: MessageFilter) -> Option<Message> {
-//         if filter.min_id == 0 {
-//             self.buffer.iter().rev().find_map(|x| filter.matches(x))
-//         } else {
-//             self.buffer.iter().find_map(|x| filter.matches(x))
-//         }
-//     }
-// }
 
 fn management_thread(new_conns: Receiver<ConnInterface>) {
     let mut conns : Vec<ConnInterface> = vec![];
