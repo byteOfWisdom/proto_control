@@ -3,8 +3,9 @@ use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
 use std::net::{TcpListener, TcpStream};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::{CStr, c_char};
+use std::cmp::Ordering;
 
 
 // macro to return none when assigning an expression returning an option
@@ -139,7 +140,7 @@ fn mtype_to_string(mtype: Mtype) -> String {
 }
 
 // TODO: add mtype QueryWait. set it to block until matching packet has been found
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Hash)]
 enum Mtype {
     Data,
     Query,
@@ -166,6 +167,28 @@ struct Message {
     pub mtype: Mtype,
     pub content: String
 }
+
+impl PartialEq for Message {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Eq for Message {}
+
+
+impl Ord for Message {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.id.cmp(&other.id)
+    }
+}
+
+impl PartialOrd for Message {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 
 impl Message {
     pub fn new_empty() -> Self {
@@ -209,7 +232,9 @@ impl MessageFilter {
     pub fn matches(&self, msg: &Message) -> Option<Message>{
         // dbg!(self);
         let id_match = msg.id >= self.min_id;
+        if !id_match {return None;}
         let type_match = self.mtype_cond.contains(&msg.mtype);
+        if !type_match {return None;}
         let sender_match = match_filter(self.sender_cond.as_str(), msg.from.as_str());
         // let sender_match = self.sender_cond == msg.from;
         let content_match = match_filter(self.content_cond.as_str(), msg.content.as_str());
@@ -275,42 +300,125 @@ impl ConnInterface {
 
 }
 
-const BUFFSIZE : usize  = 512;
+const BUFFSIZE : usize  = 2048;
 
-struct MessageChache {
-    buffer: VecDeque<Message>,
+struct MessageCache {
+    // stores messages in a hash map using the "from" field as the key
+    // inside that list, all devices sending sending with that sender are mashed together
+    // further more, any string matching will only be done as a last step, when all other params match
+    // (i.e. the minimum message id)
+    buffer: HashMap<Mtype, HashMap<String, VecDeque<Message>>>,
     current_id: u64,
 }
 
-impl MessageChache {
+
+impl MessageCache {
     pub fn new() -> Self {
-        return Self{
-            buffer: VecDeque::new(),
+        let mut mh = HashMap::new();
+        mh.insert(Mtype::Data, HashMap::new());
+        // mh.insert(Mtype::Query, HashMap::new());
+        mh.insert(Mtype::Command, HashMap::new());
+        mh.insert(Mtype::Misc, HashMap::new());
+        mh.insert(Mtype::Invalid, HashMap::new());
+        Self {
+            buffer: mh,
             current_id: 0,
-        };
+        }
     }
-    
+
     pub fn log(&mut self, mut msg: Message) {
         self.current_id += 1;
         msg.id = self.current_id;
-        self.buffer.push_back(msg);
-        if self.buffer.len() > BUFFSIZE {
-            self.buffer.pop_front();
+        let type_buffer = self.buffer.get_mut(&msg.mtype).unwrap();
+        if let Some(v_ref) = type_buffer.get_mut(&msg.from) {
+            v_ref.push_back(msg);
+            if v_ref.len() > BUFFSIZE {
+                let _ = v_ref.pop_front();
+            }
+        } else {
+            type_buffer.insert(msg.from.clone(), VecDeque::from([msg]));
         }
     }
 
     pub fn get_match(&mut self, filter: MessageFilter) -> Option<Message> {
-        if filter.min_id == 0 {
-            self.buffer.iter().rev().find_map(|x| filter.matches(x))
-        } else {
-            self.buffer.iter().find_map(|x| filter.matches(x))
+        // step one: find matching froms, to know which messages to query
+        let type_buffer = self.buffer.get(&filter.mtype_cond[0]).unwrap();
+        let mut best_match = &Message::new_empty();
+        for matching_from in type_buffer.keys().filter(|&x| match_filter(&filter.sender_cond, x)) {
+            let from_buffer = type_buffer.get(matching_from).unwrap();
+            if filter.min_id == 0 {
+                match from_buffer.back() {
+                    Some(msg) => {if msg.id > best_match.id {best_match = msg;}}
+                    _ => {}
+                }
+            } else {
+                let front_id = match from_buffer.front() {
+                    Some(msg) => Some(msg.id),
+                    None => None,
+                };
+
+                let back_id = match from_buffer.back() {
+                    Some(msg) => Some(msg.id),
+                    None => None,
+                };
+
+                if front_id < Some(filter.min_id) && back_id > Some(filter.min_id) {
+                    // partitioned vecdeque
+                } else if front_id > Some(filter.min_id) {
+                    // vector is not partitioned because all values are abouve min id -> return first
+                    if let Some(msg) = from_buffer.front() {
+                        if msg.id < best_match.id || best_match.mtype == Mtype::Invalid {
+                            best_match = msg;
+                        }
+                    }
+                } else {
+                    // all values are too big. don't do anything
+                }
+            }
         }
+        return match best_match.mtype {
+            Mtype::Invalid => None,
+            _ => Some(best_match.clone()),
+        };
     }
 }
 
+// old message cache
+
+// struct MessageCache {
+//     buffer: VecDeque<Message>,
+//     current_id: u64,
+// }
+
+// impl MessageCache {
+//     pub fn new() -> Self {
+//         return Self{
+//             buffer: VecDeque::new(),
+//             current_id: 0,
+//         };
+//     }
+    
+//     pub fn log(&mut self, mut msg: Message) {
+//         self.current_id += 1;
+//         msg.id = self.current_id;
+//         self.buffer.push_back(msg);
+//         if self.buffer.len() > BUFFSIZE {
+//             self.buffer.pop_front();
+//         }
+//     }
+
+//     pub fn get_match(&mut self, filter: MessageFilter) -> Option<Message> {
+//         if filter.min_id == 0 {
+//             self.buffer.iter().rev().find_map(|x| filter.matches(x))
+//         } else {
+//             self.buffer.iter().find_map(|x| filter.matches(x))
+//         }
+//     }
+// }
+
 fn management_thread(new_conns: Receiver<ConnInterface>) {
     let mut conns : Vec<ConnInterface> = vec![];
-    let mut cache = MessageChache::new();
+    let mut cache = MessageCache::new();
     loop {
         // TODO: implement culling of inactive connections for better processing times and avoiding mem leaks (over very long times)
         match new_conns.try_recv() {
