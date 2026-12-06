@@ -129,7 +129,8 @@ struct ManagementInterface {
     new_conns: Receiver<ConnInterface>,
     reply_id: usize
 }
-use std::time::Duration;
+
+
 impl ManagementInterface {
     pub fn new(new_conns: Receiver<ConnInterface>, inc_recv: Receiver<(Message, usize)>) -> Self {
         Self {
@@ -151,7 +152,7 @@ impl ManagementInterface {
     }
 
     pub fn get_msg(&mut self) -> Option<Message> {
-        if let Some((msg, id)) = rto!(self.inc_recv.recv_timeout(Duration::from_millis(100))) {
+        if let Some((msg, id)) = rto!(self.inc_recv.try_recv()) {
             self.reply_id = id;
             return Some(msg);
         }
@@ -166,8 +167,14 @@ impl ManagementInterface {
 fn management_thread(new_conns: Receiver<ConnInterface>, inc_receiver: Receiver<(Message, usize)>) {
     let mut cache = MessageCache::new();
     let mut manage_if = ManagementInterface::new(new_conns, inc_receiver);
+    let mut check_timer = 0;
     loop {
-        manage_if.check_new();
+        if check_timer > 100 {
+            manage_if.check_new();
+            check_timer = 0;
+        } else {
+            check_timer += 1;
+        }
         if let Some(msg) = manage_if.get_msg() {
             // TODO: don't log requests, instead fullfill them
             if msg.mtype == Mtype::Query {
