@@ -1,19 +1,32 @@
+mod message;
+mod message_filter;
+mod message_cache;
+
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
 use std::net::{TcpListener, TcpStream};
-mod message;
-mod message_filter;
-mod message_cache;
+
 use message::{Message, Mtype, valid_response_mtype, parse_message};
-use message_cache::*;
+use message_cache::{MessageCache};
 use message_filter::{MessageFilter};
+
 
 macro_rules! rto {
     ($x:expr) => {
         match $x {
             Ok(y) => Some(y),
             Err(_) => None,
+        }
+    }
+}
+
+
+macro_rules! unwrap_or_continue {
+    ($x:expr) => {
+        match $x {
+            Ok(y) => y,
+            Err(_) => {continue;},
         }
     }
 }
@@ -83,10 +96,10 @@ fn handle_tcp_conn(mut net_if: NetIF) {
                 if valid_response_mtype(res.mtype) {
                     net_if.send_msg(res);
                 }
-            }, // TODO: respond to query
+            },
             _ => {
                 net_if.cache(msg);
-            }, // TODO: just log that stuff
+            }, 
         };
     }
 }
@@ -138,6 +151,19 @@ fn management_thread(new_conns: Receiver<ConnInterface>) {
     }
 }
 
+
+fn make_interface_pair(stream: TcpStream) -> (ConnInterface, NetIF) {
+    let (inc_sender, inc_receiver) = channel::<(Message, u64)>();
+    let (resp_sender, resp_receiver) = channel::<Option<Message>>();
+    let conn_if = ConnInterface{
+        from_conn: inc_receiver,
+        to_conn: resp_sender
+    };
+    let net_if = NetIF::new(stream, inc_sender, resp_receiver);
+    return (conn_if, net_if);
+}
+
+
 fn main() {
     // TODO: implement config via commandline args
     let listener = TcpListener::bind("0.0.0.0:8080").unwrap();
@@ -146,17 +172,9 @@ fn main() {
     thread::spawn(move || {management_thread(manage_recv);});
 
     for maybe_stream in listener.incoming() {
-        let stream = match maybe_stream {
-            Ok(s) => s,
-            Err(_) => {continue;}
-        };
-        let (inc_sender, inc_receiver) = channel::<(Message, u64)>();
-        let (resp_sender, resp_receiver) = channel::<Option<Message>>();
-        let conn_if = ConnInterface{
-            from_conn: inc_receiver,
-            to_conn: resp_sender
-        };
+        let stream = unwrap_or_continue!(maybe_stream);
+        let (conn_if, net_if) = make_interface_pair(stream);
         manage_send.send(conn_if).unwrap();
-        thread::spawn(move || {handle_tcp_conn(NetIF::new(stream, inc_sender, resp_receiver));});
+        thread::spawn(move || {handle_tcp_conn(net_if);});
     }
 }
