@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
 use std::net::{TcpListener, TcpStream};
-use std::collections::{HashMap};
+// use std::collections::{HashMap};
 
 use message::{Message, Mtype, valid_response_mtype, parse_message};
 use message_cache::{MessageCache};
@@ -125,7 +125,8 @@ impl ConnInterface {
 
 struct ManagementInterface {
     inc_recv: Receiver<(Message, usize)>,
-    conns: HashMap<usize, ConnInterface>,
+    // conns: HashMap<usize, ConnInterface>,
+    conns: Vec<ConnInterface>,
     new_conns: Receiver<ConnInterface>,
     reply_id: usize
 }
@@ -135,7 +136,8 @@ impl ManagementInterface {
     pub fn new(new_conns: Receiver<ConnInterface>, inc_recv: Receiver<(Message, usize)>) -> Self {
         Self {
             inc_recv: inc_recv,
-            conns: HashMap::new(),
+            // conns: HashMap::new(),
+            conns: Vec::new(),
             new_conns: new_conns,
             reply_id: 0
         }
@@ -160,7 +162,8 @@ impl ManagementInterface {
     }
 
     pub fn reply(&mut self, msg: Option<Message>) {
-        self.conns.get_mut(&self.reply_id).unwrap().reply(msg);
+        // self.conns.get_mut(&self.reply_id).unwrap().reply(msg);
+        self.conns[self.reply_id].reply(msg);
     }
 }
 
