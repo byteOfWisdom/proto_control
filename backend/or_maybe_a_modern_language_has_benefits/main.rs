@@ -2,10 +2,12 @@ use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
 use std::net::{TcpListener, TcpStream};
-use std::collections::{HashMap, VecDeque};
-use std::ffi::{CStr, c_char};
-use std::cmp::Ordering;
-
+mod message;
+mod message_filter;
+mod message_cache;
+use message::{Message, Mtype, valid_response_mtype, parse_message};
+use message_cache::*;
+use message_filter::{MessageFilter};
 
 macro_rules! rto {
     ($x:expr) => {
@@ -19,7 +21,7 @@ macro_rules! rto {
 
 struct NetIF {
     // sock: TcpStream,
-    msg_dump: Sender<Message>,
+    msg_dump: Sender<(Message, u64)>,
     response: Receiver<Option<Message>>,
     sock_reader: BufReader<TcpStream>,
     sock_writer: BufWriter<TcpStream>,
@@ -27,7 +29,7 @@ struct NetIF {
 
 
 impl NetIF {
-    fn new(sock: TcpStream, inc_dump: Sender<Message>, response: Receiver<Option<Message>>) -> Self {
+    fn new(sock: TcpStream, inc_dump: Sender<(Message, u64)>, response: Receiver<Option<Message>>) -> Self {
         let sock_reader = BufReader::new(sock.try_clone().unwrap());
         let sock_writer = BufWriter::new(sock.try_clone().unwrap());
         Self {
@@ -60,19 +62,18 @@ impl NetIF {
     }
 
     fn cache(&mut self, msg: Message) {
-        self.msg_dump.send(msg).unwrap();
+        self.msg_dump.send((msg, 0)).unwrap();
     }
 
     fn query(&mut self, query: Message) -> Message {
-        self.msg_dump.send(query).unwrap();
+        self.msg_dump.send((query, 0)).unwrap();
         let resp = self.response.recv().unwrap().unwrap_or(Message::new_empty());
         return resp;
     }
 }
 
 
-fn handle_tcp_conn(sock: TcpStream, inc_dump: Sender<Message>, response: Receiver<Option<Message>>) {
-    let mut net_if = NetIF::new(sock, inc_dump, response);
+fn handle_tcp_conn(mut net_if: NetIF) {
     loop {
         let msg = net_if.get_msg();
         match msg.mtype {
@@ -91,179 +92,13 @@ fn handle_tcp_conn(sock: TcpStream, inc_dump: Sender<Message>, response: Receive
 }
 
 
-fn parse_message(raw_message: String) -> Option<Message> {
-    let mut chunks = raw_message.split("|");
-    let sender_device = chunks.next()?;
-    let sender = chunks.next()?;
-    let mtype = str_to_mtype(chunks.next()?);
-    let content = chunks.next()?;
-
-    return Some(Message{
-        id: 0,
-        from_device: String::from(sender_device),
-        from: String::from(sender),
-        mtype: mtype,
-        content: String::from(content).replace("\0", "")
-    });
-}
-
-
-fn str_to_mtype(type_str: &str) -> Mtype {
-    match type_str {
-        "Q" => Mtype::Query,
-        "D" => Mtype::Data,
-        "C" => Mtype::Command,
-        "M" => Mtype::Misc,
-        _ => Mtype::Invalid,
-    }
-}
-
-fn mtype_to_string(mtype: Mtype) -> String {
-    match mtype {
-        Mtype::Query => String::from("Q"),
-        Mtype::Data => String::from("D"),
-        Mtype::Command => String::from("C"),
-        Mtype::Misc => String::from("M"),
-        Mtype::Invalid => String::from("I")
-    }
-}
-
-// TODO: add mtype QueryWait. set it to block until matching packet has been found
-#[derive(Copy, Clone, PartialEq, Eq, Debug, Hash)]
-enum Mtype {
-    Data,
-    Query,
-    Command,
-    Misc,
-    Invalid
-}
-
-fn valid_response_mtype(mt: Mtype) -> bool {
-    match mt {
-        Mtype::Data => true,
-        Mtype::Command => true,
-        Mtype::Misc => true,
-        Mtype::Invalid => true,
-        _ => false
-    }
-}
-
-#[derive(Clone, Debug)]
-struct Message {
-    pub id: u64,
-    pub from_device: String,
-    pub from: String,
-    pub mtype: Mtype,
-    pub content: String
-}
-
-impl PartialEq for Message {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-    }
-}
-
-impl Eq for Message {}
-
-
-impl Ord for Message {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.id.cmp(&other.id)
-    }
-}
-
-impl PartialOrd for Message {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-
-impl Message {
-    pub fn new_empty() -> Self {
-        Self {
-            id: 0,
-            from_device: String::new(),
-            from: String::new(),
-            mtype: Mtype::Invalid,
-            content: String::new()
-        }
-    }
-
-    pub fn as_string(&self) -> String {
-        return format!("{}|{}|{}|{}|{}\0", self.from_device, self.from, mtype_to_string(self.mtype), self.id, self.content);
-    }
-}
-
-unsafe extern "C" {
-    fn fnmatch(pattern: *const c_char, string: *const c_char, flags: i32) -> i32;
-}
-
-
-fn match_filter(filter: &str, test_string: &str) -> bool {
-    let sanitized_test_string = String::from(test_string) + "\0";
-    let cstr_filter: &CStr = CStr::from_bytes_until_nul(filter.as_bytes()).unwrap();
-    let cstr_test: &CStr = CStr::from_bytes_until_nul(sanitized_test_string.as_bytes()).unwrap();
-    unsafe {
-        return fnmatch(cstr_filter.as_ptr(), cstr_test.as_ptr(), 0) == 0;
-    }
-}
-
-#[derive(Debug, Clone)]
-struct MessageFilter {
-    pub min_id: u64,
-    pub sender_cond: String, //TODO: this has to be vec<string>
-    pub mtype_cond: Vec<Mtype>, //TODO: this actually doesn't have to be vec
-    pub content_cond: String, // NOTE: currently not in use. maybe just remove
-}
-
-impl MessageFilter {
-    pub fn empty() -> Self {
-        Self {
-            min_id: u64::MAX,
-            sender_cond: String::new(),
-            mtype_cond: vec![Mtype::Invalid],
-            content_cond: String::new(),
-        }
-    }
-
-    pub fn assign(&mut self, key: &str, value: &str) {
-        // ENSURE THAT ALL FILTER STRING HAVE NULL TERMINATORS!!!!!!!!
-        match key {
-            "min_id" => {self.min_id = value.parse::<u64>().unwrap_or(0);},
-            "sender_cond" => {self.sender_cond = String::from(value) + "\0";}
-            // "sender_cond" => {self.sender_cond = String::from(value);}
-            "content_cond" => {self.content_cond = String::from(value) + "\0";}
-            "mtype_cond" => {self.mtype_cond = vec![str_to_mtype(value)];}
-            _ => {},
-        };
-    }
-
-    pub fn from_message(msg: Message) -> Option<Self> {
-        // ENSURE THAT ALL FILTER STRING HAVE NULL TERMINATORS!!!!!!!!
-        // dbg!(msg.clone());
-        let content = msg.content;
-        let mut res = Self::empty();
-        for kv_pair in content.split(";") {
-            let mut kv = kv_pair.split("=");
-            let key = kv.next()?;
-            let value = kv.next()?;
-            // dbg!(key, value);
-            res.assign(key, value);
-            // dbg!(res.clone());
-        }
-        // dbg!(res.clone());
-        return Some(res);
-    }
-}
-
 struct ConnInterface {
-    from_conn: Receiver<Message>,
+    from_conn: Receiver<(Message, u64)>,
     to_conn: Sender<Option<Message>>,
 }
 
 impl ConnInterface {
-    pub fn get_msg(&mut self) -> Option<Message> {
+    pub fn get_msg(&mut self) -> Option<(Message, u64)> {
         return rto!(self.from_conn.try_recv());
     }
 
@@ -271,95 +106,6 @@ impl ConnInterface {
         _ = self.to_conn.send(msg);
     }
 
-}
-
-const BUFFSIZE : usize  = 2048;
-
-struct MessageCache {
-    // stores messages in a hash map using the "from" field as the key
-    // inside that list, all devices sending sending with that sender are mashed together
-    // further more, any string matching will only be done as a last step, when all other params match
-    // (i.e. the minimum message id)
-    buffer: HashMap<Mtype, HashMap<String, VecDeque<Message>>>,
-    current_id: u64,
-}
-
-
-impl MessageCache {
-    pub fn new() -> Self {
-        let mut mh = HashMap::new();
-        mh.insert(Mtype::Data, HashMap::new());
-        // mh.insert(Mtype::Query, HashMap::new());
-        mh.insert(Mtype::Command, HashMap::new());
-        mh.insert(Mtype::Misc, HashMap::new());
-        mh.insert(Mtype::Invalid, HashMap::new());
-        Self {
-            buffer: mh,
-            current_id: 0,
-        }
-    }
-
-    pub fn log(&mut self, mut msg: Message) {
-        self.current_id += 1;
-        msg.id = self.current_id;
-        let type_buffer = self.buffer.get_mut(&msg.mtype).unwrap();
-        if let Some(v_ref) = type_buffer.get_mut(&msg.from) {
-            v_ref.push_back(msg);
-            if v_ref.len() > BUFFSIZE {
-                let _ = v_ref.pop_front();
-            }
-        } else {
-            type_buffer.insert(msg.from.clone(), VecDeque::from([msg]));
-        }
-    }
-
-    pub fn get_match(&mut self, filter: MessageFilter) -> Option<Message> {
-        // step one: find matching froms, to know which messages to query
-        let type_buffer = self.buffer.get(&filter.mtype_cond[0]).unwrap();
-        let mut best_match = &Message::new_empty();
-        for matching_from in type_buffer.keys().filter(|&x| match_filter(&filter.sender_cond, x)) {
-            let from_buffer = type_buffer.get(matching_from).unwrap();
-            if filter.min_id == 0 {
-                match from_buffer.back() {
-                    Some(msg) => {if msg.id > best_match.id {best_match = msg;}}
-                    _ => {}
-                }
-            } else {
-                let front_id = match from_buffer.front() {
-                    Some(msg) => Some(msg.id),
-                    None => None,
-                };
-
-                let back_id = match from_buffer.back() {
-                    Some(msg) => Some(msg.id),
-                    None => None,
-                };
-
-                if front_id < Some(filter.min_id) && back_id > Some(filter.min_id) {
-                    // partitioned vecdeque
-                    let next_id = from_buffer.partition_point(|x| x.id <= filter.min_id);
-                    if let Some(msg) = from_buffer.get(next_id) {
-                        if msg.id < best_match.id || best_match.mtype == Mtype::Invalid {
-                            best_match = msg;
-                        }
-                    }
-                } else if front_id > Some(filter.min_id) {
-                    // vector is not partitioned because all values are abouve min id -> return first
-                    if let Some(msg) = from_buffer.front() {
-                        if msg.id < best_match.id || best_match.mtype == Mtype::Invalid {
-                            best_match = msg;
-                        }
-                    }
-                } else {
-                    // all values are too big. don't do anything
-                }
-            }
-        }
-        return match best_match.mtype {
-            Mtype::Invalid => None,
-            _ => Some(best_match.clone()),
-        };
-    }
 }
 
 
@@ -374,7 +120,7 @@ fn management_thread(new_conns: Receiver<ConnInterface>) {
         }
 
         for conn in conns.iter_mut() {
-            if let Some(msg) = conn.get_msg() {
+            if let Some((msg, _)) = conn.get_msg() {
                 // TODO: don't log requests, instead fullfill them
                 if msg.mtype == Mtype::Query {
                     // dbg!("got a query!");
@@ -404,13 +150,13 @@ fn main() {
             Ok(s) => s,
             Err(_) => {continue;}
         };
-        let (inc_sender, inc_receiver) = channel::<Message>();
+        let (inc_sender, inc_receiver) = channel::<(Message, u64)>();
         let (resp_sender, resp_receiver) = channel::<Option<Message>>();
         let conn_if = ConnInterface{
             from_conn: inc_receiver,
             to_conn: resp_sender
         };
         manage_send.send(conn_if).unwrap();
-        thread::spawn(move || {handle_tcp_conn(stream, inc_sender, resp_receiver);});
+        thread::spawn(move || {handle_tcp_conn(NetIF::new(stream, inc_sender, resp_receiver));});
     }
 }
