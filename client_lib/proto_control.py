@@ -34,7 +34,7 @@ class uplink:
             print("bYEEEE")
             return 1
         type_str = self.type_dict[type] if type in self.type_dict else "I"
-        msg_string = f"{self._device_name}|{self._name}|{type_str}|{message}\0"
+        msg_string = f"{self._name}|{type_str}|{message}\0"
         not_sent = True
         while (not_sent):
             try:
@@ -60,11 +60,10 @@ class uplink:
 
         msg_parts = response.split("|")
         response_msg = {
-            "from_device": msg_parts[0],
-            "from": msg_parts[1],
-            "mtype": msg_parts[2], # TODO: convert to string
-            "id": int(msg_parts[3]),
-            "content": ("".join(msg_parts[4:]))[:-1]
+            "from": msg_parts[0],
+            "mtype": msg_parts[1], # TODO: convert to string
+            "id": int(msg_parts[2]),
+            "content": ("".join(msg_parts[3:]))[:-1]
         }
 
         if response_msg["mtype"] != "I":

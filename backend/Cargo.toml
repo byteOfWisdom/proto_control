@@ -6,5 +6,10 @@ version = "0.0.1"
 name = "r-a-target"
 path = "./main.rs"
 
+[[bin]]
+name = "garbage"
+path = "./*.rs"
+
+
 [build]
 target-dir = "/tmp/rustc_target/"
