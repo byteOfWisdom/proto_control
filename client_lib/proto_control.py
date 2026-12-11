@@ -45,7 +45,17 @@ class uplink:
         return 0
 
 
-    def request(self, from_filter="*", mtype="misc", content_filter="*", min_id=None):
+    def request(self, from_filter="*", mtype="misc", content_filter="*", min_id=None, retry=0):
+        msg = self._request(from_filter, mtype, content_filter)
+        for _ in range(retry):
+            if msg:
+                return msg
+            else:
+                msg = self._request(from_filter, mtype, content_filter)
+        return msg
+
+
+    def _request(self, from_filter="*", mtype="misc", content_filter="*", min_id=None):
         if isinstance(min_id, NoneType):
             min_id = self._last_id
         type_str = self.type_dict[mtype] if mtype in self.type_dict else "I"

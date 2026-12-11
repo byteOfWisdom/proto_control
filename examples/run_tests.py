@@ -14,7 +14,5 @@ if __name__ == "__main__":
     last_id = 0
     for i in range(int(1e5)):
         uplink.send_message(str(i), "data")
-        msg = uplink_b.request("test_prog", "data")
-        while not msg:
-            msg = uplink_b.request("test_prog", "data")
+        msg = uplink_b.request("test_prog", "data", retry=10)
         assert int(msg["content"]) == i
