@@ -50,7 +50,7 @@ impl MessageCache {
             let from_buffer = type_buffer.get(matching_from).unwrap();
             if filter.min_id == 0 {
                 match from_buffer.back() {
-                    Some(msg) => {if msg.id > best_match.id {best_match = msg;}}
+                    Some(msg) => {if msg.id >= best_match.id {best_match = msg;}}
                     _ => {}
                 }
             } else {
@@ -64,10 +64,10 @@ impl MessageCache {
                     None => None,
                 };
 
-                if front_id < Some(filter.min_id) && back_id > Some(filter.min_id) {
+                if front_id <= Some(filter.min_id) && back_id > Some(filter.min_id) {
                     // partitioned vecdeque
-                    let next_id = from_buffer.partition_point(|x| x.id <= filter.min_id);
-                    if let Some(msg) = from_buffer.get(next_id) {
+                    let next_id = from_buffer.partition_point(|x| x.id < filter.min_id);
+                    if let Some(msg) = from_buffer.get(next_id + 1) {
                         if msg.id < best_match.id || best_match.mtype == Mtype::Invalid {
                             best_match = msg;
                         }

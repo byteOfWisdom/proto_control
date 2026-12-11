@@ -67,7 +67,7 @@ class uplink:
         }
 
         if response_msg["mtype"] != "I":
-            self._last_id = response_msg["id"] + 1
+            self._last_id = response_msg["id"]
             return response_msg
 
         return None
