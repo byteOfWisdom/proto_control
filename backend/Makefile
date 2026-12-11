@@ -1,8 +1,11 @@
-cflags = -std=c23 -O2
-warn = -Wall -Wpedantic -Wextra
 
-all:
-	clang *.c -o run $(cflags) $(warn)
+build:
+	rustc -o run -O main.rs -C opt-level=3
+
+run:
+	make build
+	./run
+
 
 clean:
-	rm run
+	rm ./run
